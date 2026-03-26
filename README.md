@@ -12,11 +12,9 @@
 
 ## 1.1. Clone project.
 ```
-git clone https://github.com/NguyenQuangHiep234/TTDN-16-01-N9
-```
+git clone https://github.com/NgoVanQuan/Nhom3_HNDN_1708.git
 
 ```
-git checkout Qhiep
 ```
 
 
@@ -70,5 +68,5 @@ python3 odoo-bin.py -c odoo.conf -u all
 Người sử dụng truy cập theo đường dẫn _http://localhost:8069/_ để đăng nhập vào hệ thống.
 
 Hoàn tất
-    ![Posterdemo](doc/cla/Poster_TTDN_16-01-N9.png)
+    ![Posterdemo](doc/cla/Poster1_03.png)
 
