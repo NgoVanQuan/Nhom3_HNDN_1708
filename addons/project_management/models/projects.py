@@ -55,7 +55,39 @@ class Projects(models.Model):
     approver_id = fields.Many2one('nhan_vien', string='Người phê duyệt', readonly=True)
     approval_date = fields.Datetime(string='Ngày phê duyệt', readonly=True)
     approval_signature = fields.Binary(string='Chữ ký phê duyệt')
-    rejection_reason = fields.Text(string='Lý do từ chối') 
+    rejection_reason = fields.Text(string='Lý do từ chối')
+
+    # ============ TRƯỜNG ƯU TIÊN DỰ ÁN ============
+    priority = fields.Selection([
+        ('low', 'Thấp'),
+        ('medium', 'Trung bình'),
+        ('high', 'Cao'),
+        ('urgent', 'Khẩn cấp')
+    ], string='Ưu tiên dự án', default='medium', tracking=True, help='Mức độ ưu tiên thực hiện dự án')
+    
+    # ============ TRƯỜNG AI PRIORITIZATION RECOMMENDATION ============
+    ai_priority_score = fields.Float(
+        string='Điểm ưu tiên AI',
+        compute='_compute_ai_priority_score',
+        store=True,
+        help='Điểm ưu tiên từ 0-100 được tính toán bởi AI dựa trên tiến độ, deadline và mức độ ưu tiên'
+    )
+    ai_priority_recommendation = fields.Selection([
+        ('very_urgent', 'Rất khẩn cấp'),
+        ('urgent', 'Khẩn cấp'),
+        ('high', 'Ưu tiên cao'),
+        ('normal', 'Bình thường'),
+        ('low_priority', 'Ưu tiên thấp')
+    ], string='Đề xuất ưu tiên AI', compute='_compute_ai_priority_recommendation', store=True)
+    
+    ai_priority_reason = fields.Text(
+        string='Lý do đề xuất AI',
+        compute='_compute_ai_priority_reason',
+        store=True,
+        help='Giải thích chi tiết từ AI về lý do đề xuất mức độ ưu tiên'
+    )
+    
+    ai_last_updated = fields.Datetime(string='Cập nhật đề xuất lần cuối', readonly=True)
 
     @api.depends('task_ids.trang_thai', 'task_ids.ti_le_hoan_thanh')
     def _compute_progress(self):
@@ -80,6 +112,126 @@ class Projects(models.Model):
         for project in self:
             project.progress = project.progress
 
+    @api.depends('progress', 'priority', 'actual_end_date', 'start_date', 'status')
+    def _compute_ai_priority_score(self):
+        """Tính điểm ưu tiên AI dựa trên nhiều yếu tố"""
+        from datetime import datetime, timedelta
+        
+        for project in self:
+            score = 0.0
+            
+            # Nếu dự án đã hoàn thành hoặc bị hủy, ưu tiên thấp
+            if project.status in ['completed', 'cancelled']:
+                project.ai_priority_score = 10.0
+                continue
+            
+            # 1. Yếu tố tiến độ (0-30 điểm): Dự án tiến độ thấp cần ưu tiên
+            progress_score = (100 - project.progress) * 0.30  # Càng chậm càng cao
+            score += progress_score
+            
+            # 2. Yếu tố Deadline (0-35 điểm): Dự án sắp hết hạn cần ưu tiên
+            if project.actual_end_date:
+                today = fields.Date.today()
+                days_remaining = (project.actual_end_date - today).days
+                
+                if days_remaining < 0:  # Quá deadline
+                    score += 35.0
+                elif days_remaining == 0:  # Hôm nay deadline
+                    score += 35.0
+                elif days_remaining <= 7:  # 1 tuần nữa
+                    score += 32.0
+                elif days_remaining <= 14:  # 2 tuần nữa
+                    score += 28.0
+                elif days_remaining <= 30:  # 1 tháng nữa
+                    score += 20.0
+                else:  # Còn lâu
+                    score += 5.0
+            
+            # 3. Yếu tố Ưu tiên người dùng (0-35 điểm)
+            priority_weights = {
+                'urgent': 35.0,
+                'high': 25.0,
+                'medium': 15.0,
+                'low': 5.0
+            }
+            score += priority_weights.get(project.priority, 15.0)
+            
+            # 4. Yếu tố trạng thái (điều chỉnh)
+            status_multipliers = {
+                'not_started': 1.2,  # +20% nếu chưa bắt đầu
+                'in_progress': 1.0,  # bình thường
+                'delayed': 1.4,      # +40% nếu trễ
+            }
+            score *= status_multipliers.get(project.status, 1.0)
+            
+            # Cap score từ 0-100
+            project.ai_priority_score = min(score, 100.0)
+    
+    @api.depends('ai_priority_score', 'status')
+    def _compute_ai_priority_recommendation(self):
+        """Đề xuất mức độ ưu tiên dựa trên AI score"""
+        for project in self:
+            if project.status in ['completed', 'cancelled']:
+                project.ai_priority_recommendation = 'low_priority'
+            elif project.ai_priority_score >= 80:
+                project.ai_priority_recommendation = 'very_urgent'
+            elif project.ai_priority_score >= 60:
+                project.ai_priority_recommendation = 'urgent'
+            elif project.ai_priority_score >= 45:
+                project.ai_priority_recommendation = 'high'
+            elif project.ai_priority_score >= 25:
+                project.ai_priority_recommendation = 'normal'
+            else:
+                project.ai_priority_recommendation = 'low_priority'
+    
+    @api.depends('ai_priority_score', 'progress', 'actual_end_date', 'priority', 'status')
+    def _compute_ai_priority_reason(self):
+        """Sinh lý do đề xuất ưu tiên từ AI"""
+        from datetime import datetime, timedelta
+        
+        for project in self:
+            reasons = []
+            
+            if project.status in ['completed', 'cancelled']:
+                project.ai_priority_reason = f"Dự án đã {('hoàn thành' if project.status == 'completed' else 'bị hủy')}, không cần ưu tiên."
+                continue
+            
+            # Nguyên nhân 1: Tiến độ chậm
+            if project.progress < 30:
+                reasons.append(f"📊 Tiến độ rất chậm: {project.progress:.1f}% (cần tăng tốc)")
+            elif project.progress < 60:
+                reasons.append(f"📊 Tiến độ trung bình: {project.progress:.1f}% (cần theo dõi sát sao)")
+            
+            # Nguyên nhân 2: Deadline sắp đến
+            if project.actual_end_date:
+                today = fields.Date.today()
+                days_remaining = (project.actual_end_date - today).days
+                
+                if days_remaining < 0:
+                    reasons.append(f"⏰ ĐÃ QUỐC HẠN: {abs(days_remaining)} ngày (KHẨN CẤP!)")
+                elif days_remaining == 0:
+                    reasons.append(f"⏰ DEADLINE HÔM NAY (KHẨN CẤP!)")
+                elif days_remaining <= 7:
+                    reasons.append(f"⏰ Deadline rất gần: {days_remaining} ngày")
+                elif days_remaining <= 14:
+                    reasons.append(f"⏰ Còn {days_remaining} ngày để hoàn thành")
+            
+            # Nguyên nhân 3: Ưu tiên cao từ người dùng
+            if project.priority in ['high', 'urgent']:
+                priority_label = {'high': 'Cao', 'urgent': 'Khẩn cấp'}
+                reasons.append(f"⭐ Ưu tiên {priority_label.get(project.priority, 'Cao')}")
+            
+            # Nguyên nhân 4: Trạng thái trễ
+            if project.status == 'delayed':
+                reasons.append("🚨 Dự án bị TRỄ HẠN - cần xây dựng lại kế hoạch")
+            elif project.status == 'not_started':
+                reasons.append("📌 Dự án chưa bắt đầu - cần khởi động ngay")
+            
+            # Kết hợp tất cả lý do
+            if reasons:
+                project.ai_priority_reason = "\n".join(reasons)
+            else:
+                project.ai_priority_reason = "Dự án đang tiến hành bình thường theo kế hoạch."
 
     def name_get(self):
         result = []
@@ -370,3 +522,93 @@ class Projects(models.Model):
                 'sticky': False,
             }
         }
+    
+    def action_get_priority_recommendations(self):
+        """Action để xem các đề xuất ưu tiên từ AI"""
+        self.ensure_one()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': f'Chi Tiết: {self.projects_name}',
+            'view_type': 'form',
+            'view_mode': 'form',
+            'res_model': 'projects',
+            'res_id': self.id,
+            'target': 'current',
+        }
+    
+    @api.model
+    def action_show_all_projects_priority(self):
+        """Action để xem tất cả dự án được sắp xếp theo ưu tiên AI"""
+        return {
+            'type': 'ir.actions.act_window',
+            'name': 'Dự án - Sắp xếp theo Ưu tiên AI',
+            'view_type': 'list,form',
+            'view_mode': 'list,form',
+            'res_model': 'projects',
+            'domain': [('status', '!=', 'completed'), ('status', '!=', 'cancelled')],
+            'context': {'search_default_ai_priority': True},
+            'target': 'current',
+        }
+    
+    def action_request_gemini_prioritization(self):
+        """Yêu cầu Gemini AI phân tích chi tiết và đề xuất ưu tiên"""
+        self.ensure_one()
+        
+        try:
+            GeminiProvider = self.env['gemini.ai.provider']
+            provider = GeminiProvider.get_provider()
+            
+            if not provider or not provider.is_active:
+                return {
+                    'type': 'ir.actions.client',
+                    'tag': 'display_notification',
+                    'params': {
+                        'title': 'Lỗi AI',
+                        'message': 'Gemini AI chưa được cấu hình. Vui lòng cấu hình trong Cài đặt Gemini AI.',
+                        'type': 'warning',
+                    }
+                }
+            
+            # Chuẩn bị dữ liệu cho Gemini
+            project_data = {
+                'name': self.projects_name,
+                'code': self.projects_id,
+                'start_date': str(self.start_date) if self.start_date else 'N/A',
+                'end_date': str(self.actual_end_date) if self.actual_end_date else 'N/A',
+                'progress': f"{self.progress:.1f}%",
+                'status': self.status,
+                'priority': self.priority,
+                'task_count': len(self.task_ids),
+                'completed_tasks': len(self.task_ids.filtered(lambda t: t.trang_thai == 'hoan_thanh')),
+            }
+            
+            # Gọi Gemini AI
+            analysis = provider.analyze_project_priority(project_data)
+            
+            # Cập nhật thời gian cập nhật cuối cùng
+            self.write({'ai_last_updated': fields.Datetime.now()})
+            
+            # Hiển thị kết quả
+            return {
+                'type': 'ir.actions.client',
+                'tag': 'display_notification',
+                'params': {
+                    'title': 'Phân tích ưu tiên từ Gemini AI',
+                    'message': analysis or 'AI đã hoàn thành phân tích. Kiểm tra điểm ưu tiên AI trên form dự án.',
+                    'type': 'success',
+                    'sticky': True,
+                }
+            }
+            
+        except Exception as e:
+            _logger.error(f"Lỗi khi gọi Gemini AI cho dự án {self.projects_id}: {str(e)}")
+            return {
+                'type': 'ir.actions.client',
+                'tag': 'display_notification',
+                'params': {
+                    'title': 'Lỗi AI',
+                    'message': f'Lỗi: {str(e)}',
+                    'type': 'danger',
+                }
+            }
+

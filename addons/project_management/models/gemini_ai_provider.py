@@ -383,6 +383,57 @@ QUAN TRỌNG: Chỉ trả về JSON thuần, KHÔNG thêm markdown hoặc text k
             _logger.error(f"Error in comprehensive analysis: {str(e)}")
             return {'risks': [], 'insights': '', 'recommendations': ''}
     
+    def analyze_project_priority(self, project_data):
+        """
+        Sử dụng Gemini AI để phân tích ưu tiên dự án
+        và đề xuất thứ tự thực hiện dựa trên tiến độ và deadline
+        
+        Args:
+            project_data: dictionary chứa thông tin dự án
+            
+        Returns:
+            string: Phân tích chi tiết từ Gemini
+        """
+        if not self.is_active or not GEMINI_AVAILABLE:
+            return "Gemini AI chưa được kích hoạt."
+        
+        try:
+            model = self._configure_gemini()
+            
+            prompt = f"""
+Bạn là chuyên gia quản lý dự án. Hãy đánh giá ưu tiên của dự án sau dựa trên tiến độ, deadline và các yếu tố khác:
+
+**Thông tin dự án:**
+- Tên: {project_data.get('name', 'N/A')}
+- Mã: {project_data.get('code', 'N/A')}
+- Tiến độ: {project_data.get('progress', 'N/A')}
+- Trạng thái: {project_data.get('status', 'N/A')}
+- Ưu tiên hiện tại: {project_data.get('priority', 'N/A')}
+- Ngày bắt đầu: {project_data.get('start_date', 'N/A')}
+- Ngày kết thúc dự kiến: {project_data.get('end_date', 'N/A')}
+- Số công việc: {project_data.get('task_count', 0)}
+- Công việc hoàn thành: {project_data.get('completed_tasks', 0)}
+
+**Yêu cầu:**
+1. Đánh giá mức độ ưu tiên (1-10)
+2. Xác định các vấn đề cần giải quyết ngay (nếu có)
+3. Đề xuất hành động tiếp theo cụ thể
+4. Ước lượng thời gian cần thiết để hoàn thành
+
+Trả lời bằng tiếng Việt, ngắn gọn nhưng chi tiết (không vượt quá 5 đoạn).
+"""
+            
+            _logger.info(f"Requesting Gemini AI to analyze project priority: {project_data.get('code', 'N/A')}")
+            response = model.generate_content(prompt)
+            
+            self._update_usage_stats()
+            
+            return response.text if response else "Không nhận được phản hồi từ AI."
+            
+        except Exception as e:
+            _logger.error(f"Error analyzing project priority: {str(e)}")
+            return f"Lỗi khi gọi Gemini AI: {str(e)}"
+    
     def action_test_connection(self):
         """Test Gemini API connection"""
         self.ensure_one()

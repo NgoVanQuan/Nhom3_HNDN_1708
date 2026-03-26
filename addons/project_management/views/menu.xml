@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <data>
+    <data noupdate="0">
         <menuitem
             id="menu_root"
             name="PM"
@@ -12,17 +12,6 @@
             sequence="1"
             action="action_projects"
         />
-
-        
-        <!-- Menu "Quản lý công việc" đã được di chuyển sang module quan_ly_cong_viec -->
-        <!--
-        <menuitem name="Quản lý công việc" 
-            id="menu_taskss" 
-            parent="menu_root" 
-            sequence="2"
-            action="action_taskss"
-        />
-        -->
 
         <menuitem name="Ngân sách dự án" 
             id="menu_budgets" 
@@ -57,6 +46,13 @@
             parent="menu_root" 
             sequence="7"
             action="action_risk_assessment"
+        />
+        
+        <menuitem name="🤖 AI Ưu tiên dự án" 
+            id="menu_ai_project_priority" 
+            parent="menu_root" 
+            sequence="8"
+            action="action_show_all_projects_priority"
         />
 
         <menuitem 
